@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CI_RUNNER_IMAGE: risksentinel/sparc-ci-runner:v0.6.2
+  CI_RUNNER_IMAGE: risksentinel/sparc-ci-runner:v0.12.0@sha256:696b62cd851554b91d4ffd592f14add83f4346a2d053574cbc0a8ec955f33935
 
 jobs:
   evidence:

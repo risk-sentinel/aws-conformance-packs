@@ -7,8 +7,12 @@ name: SonarQube HDF emit
 # What it does: SonarCloud's GitHub App runs the analysis; this FETCHES the
 # results afterwards, converts them to OASIS Heimdall Data Format, stamps scan
 # provenance onto them, validates against the HDF schema, and (optionally) puts
-# them in an evidence bucket so they join the same stream as the Config-rule
-# evaluations, SCA and secret-scanning results.
+# them in an evidence bucket so they join the same stream as InSpec, SCA and
+# secret-scanning results.
+#
+# The job runs in the sparc-ci-runner image, which carries the hdf CLI and the
+# SAF CLI. Nothing is downloaded at run time, and the tool versions move when the
+# image pin moves.
 #
 # ---- Adopting this in your own organization ---------------------------------
 #
@@ -16,8 +20,12 @@ name: SonarQube HDF emit
 # set -- the boundary labels the evidence, so it has no safe default and the job
 # stops immediately without it.
 #
+# DOCKERHUB_USERNAME / DOCKERHUB_TOKEN are optional: the image is public, and
+# with them unset the pull is anonymous.
+#
 # Everything else about AWS is optional: with no emit role the workflow still
-# converts and validates, and uploads the HDF as a build artifact instead.
+# converts and validates, and uploads the HDF as a build artifact instead. Once
+# an emit role IS configured, a role that cannot be assumed fails the job.
 
 on:
   push:
@@ -37,28 +45,27 @@ permissions:
 
 env:
   # ---- CONFIGURATION -------------------------------------------------------
-  # The project key is DERIVED from the repository: <org>_<repo>. That is the
-  # key SonarCloud's GitHub App assigns at onboarding, so it is correct by
-  # construction for any repo that has not been renamed since.
-  #
-  # It does NOT survive a rename: SonarCloud freezes the key and does not follow
-  # GitHub. A stale key is not an error either -- the API returns nothing for an
-  # unknown project and that converts into a valid, EMPTY, clean-looking report.
-  # So the key is verified to exist before anything is fetched. See the
-  # "Resolve and verify" step.
+  # The project key is written out, not derived: SonarCloud freezes a key at
+  # onboarding and does not follow a GitHub rename. A wrong key is not an error
+  # either -- the API returns nothing for an unknown project, and that converts
+  # into a valid, EMPTY, clean-looking report. So the key is verified to exist
+  # before anything is fetched. See the "Verify" step.
+  SONAR_PROJECT_KEY: 'risk-sentinel_aws-conformance-packs'
   SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION || github.repository_owner }}
   SONAR_HOST_URL: 'https://sonarcloud.io'
   REPO_SLUG: 'aws-conformance-packs'
   BOUNDARY: ${{ vars.EVIDENCE_BOUNDARY }}
   BUCKET: ${{ vars.EVIDENCE_BUCKET }}
-  # ---- Pinned producers — bump deliberately --------------------------------
-  HDF_CLI_VERSION: v3.4.1
-  SAF_VERSION: '1.6.0'
 
 jobs:
   emit:
     name: SonarQube -> HDF
     runs-on: ubuntu-latest
+    container:
+      image: risksentinel/sparc-ci-runner@sha256:696b62cd851554b91d4ffd592f14add83f4346a2d053574cbc0a8ec955f33935  # v0.12.0
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
     env:
       # Self-identifying artifact name, so a downloaded artifact traces back to
       # the repo it came from. The S3 object drops it: the repo is in the path.
@@ -87,17 +94,21 @@ jobs:
             echo "::error::EVIDENCE_BUCKET is not set but an emit role is configured. Set the variable, or remove the emit role to run in artifact-only mode."
             missing=1
           fi
-          # The credential step is continue-on-error, so an empty region there
-          # skips the emit silently rather than failing. Caught here instead.
+          # Named here rather than left to the credential step, whose error
+          # would not say which setting is missing.
           if [ "${HAS_EMIT_ROLE}" = "true" ] && [ -z "${AWS_REGION:-}" ]; then
             echo "::error::AWS_REGION is not set but an emit role is configured. Set it as a secret; there is no default, because a wrong region reads an empty account and reports a clean result."
             missing=1
           fi
           [ "$missing" -eq 0 ] || exit 1
 
-      # Derived from GITHUB_REPOSITORY rather than github.event.repository.name,
-      # which is not populated on `schedule` runs.
-      - name: Resolve and verify the SonarQube project key
+      - name: Tool versions (from the image)
+        run: |
+          set -euo pipefail
+          hdf version
+          saf --version
+
+      - name: Verify the SonarQube project key
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
@@ -106,14 +117,13 @@ jobs:
             echo "::error::SONAR_TOKEN is not set. Without it there is nothing to fetch, and an empty result converts into a clean-looking report."
             exit 1
           fi
-          KEY="${GITHUB_REPOSITORY/\//_}"
           code=$(curl -sS -o /tmp/sonar-project.json -w '%{http_code}' \
             --proto '=https' --proto-redir '=https' --tlsv1.2 \
             -u "${SONAR_TOKEN}:" \
-            "${SONAR_HOST_URL}/api/components/show?component=${KEY}")
+            "${SONAR_HOST_URL}/api/components/show?component=${SONAR_PROJECT_KEY}")
           if [ "$code" = "404" ]; then
-            echo "::error::No SonarCloud project with key '${KEY}'."
-            echo "::error::SonarCloud does not rename a project key when the GitHub repo is renamed, so a repo renamed after onboarding keeps its OLD key. Rename the project key in SonarCloud (Project Settings -> Update Key) to '${KEY}', or this job will fetch nothing and emit an empty, clean-looking report."
+            echo "::error::No SonarCloud project with key '${SONAR_PROJECT_KEY}'."
+            echo "::error::Set SONAR_PROJECT_KEY in this file's CONFIGURATION block to the key SonarCloud shows for this project (Project Information). A project onboarded before a repo rename keeps its OLD key; without the right key this job would fetch nothing and emit an empty, clean-looking report."
             exit 1
           fi
           if [ "$code" != "200" ]; then
@@ -121,8 +131,7 @@ jobs:
             cat /tmp/sonar-project.json || true
             exit 1
           fi
-          echo "SONAR_PROJECT_KEY=${KEY}" >> "$GITHUB_ENV"
-          echo "Verified SonarCloud project: ${KEY}"
+          echo "Verified SonarCloud project: ${SONAR_PROJECT_KEY}"
 
       - name: Select producer
         id: prod
@@ -138,26 +147,6 @@ jobs:
             echo "Producer: Go hdf-cli (hdf fetch sonarqube)."
           fi
 
-      # Always installed: the producer on the hdf-cli path, AND the schema
-      # validator for BOTH producers' output.
-      - name: Install hdf-cli (pinned, checksum-verified)
-        env:
-          VER: ${{ env.HDF_CLI_VERSION }}
-        run: |
-          set -euo pipefail
-          base="https://github.com/mitre/hdf-libs/releases/download/${VER}"
-          tar="hdf_${VER#v}_linux_amd64.tar.gz"
-          # --proto pins the initial request to https; --proto-redir pins every
-          # REDIRECT too. -L without the second one will happily follow a 302
-          # into plain http, which is the actual finding -- release downloads
-          # redirect to a CDN, so the redirect is the part that matters.
-          curl -sSfL --proto '=https' --proto-redir '=https' --tlsv1.2 "$base/${tar}" -o "${tar}"
-          curl -sSfL --proto '=https' --proto-redir '=https' --tlsv1.2 "$base/checksums.txt" -o checksums.txt
-          grep " ${tar}$" checksums.txt | sha256sum -c -
-          tar -xzf "${tar}" hdf
-          install -m 0755 hdf /usr/local/bin/hdf
-          hdf version
-
       - name: Convert SonarQube results -> OHDF
         env:
           SONARQUBE_TOKEN: ${{ secrets.SONAR_TOKEN }}   # hdf-cli reads this name
@@ -171,12 +160,6 @@ jobs:
             [ -n "${SONAR_ORGANIZATION:-}" ] && args+=(--organization "$SONAR_ORGANIZATION")
             hdf "${args[@]}"
           else
-            # Installed with --ignore-scripts rather than run through `npx`.
-            # npx resolves and executes a package on demand, running its install
-            # lifecycle scripts -- arbitrary code from the registry, before the
-            # tool does anything. This pins the version, refuses lifecycle
-            # scripts, and then calls the binary directly.
-            npm install --global --no-fund --no-audit --ignore-scripts "@mitre/saf@${SAF_VERSION}"
             # saf's sonarqube2hdf takes no --organization; the token scopes the org.
             saf convert sonarqube2hdf \
               -n "$SONAR_PROJECT_KEY" -u "$SONAR_HOST_URL" --auth "$SONAR_TOKEN" -o "$HDF_FILE"
@@ -212,32 +195,29 @@ jobs:
           # validation correctly accepts it. That is the point: "we looked and
           # found nothing" must be recordable, or a clean repo and a broken
           # pipeline leave identical traces.
-          hdf validate "$HDF_FILE" -q
+          hdf validate "$HDF_FILE" --type results -q
           echo "OHDF schema-valid."
 
       - name: Upload HDF artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonarqube-hdf-aws-conformance-packs
           path: ${{ env.HDF_FILE }}
           if-no-files-found: error
 
-      # ---- S3 emit, gated on the role being present and assumable ------------
-      # continue-on-error so an adopter with no AWS still gets a green convert +
-      # validate. The trade-off is real and is called out in the notice below: a
-      # MISNAMED role skips silently too. If you wire an emit role, check the
-      # first run actually says "Emitted to s3://".
+      # ---- S3 emit, gated on an emit role being configured -------------------
+      # No role: convert + validate + artifact, and a notice says so. A role that
+      # IS configured but cannot be assumed fails the job -- a green run that
+      # shipped no evidence is worse than a red one.
       - name: Configure AWS credentials (OIDC)
-        id: aws
         if: env.HAS_EMIT_ROLE == 'true'
-        continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6.2.2
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ secrets.AWS_CONFORMANCE_PACKS_EMIT_ARN }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Emit OHDF to the evidence bucket
-        if: steps.aws.outcome == 'success'
+        if: env.HAS_EMIT_ROLE == 'true'
         run: |
           set -euo pipefail
           DATE="$(date -u +%Y-%m-%d)"
@@ -250,6 +230,6 @@ jobs:
           echo "Emitted to s3://${BUCKET}/${BOUNDARY}/{${DATE},latest}/${REPO_SLUG}/sonarqube/sonarqube-hdf.json"
 
       - name: Note when the S3 emit was skipped
-        if: env.HAS_EMIT_ROLE != 'true' || steps.aws.outcome != 'success'
+        if: env.HAS_EMIT_ROLE != 'true'
         run: |
-          echo "::notice::OHDF converted, labelled and validated; S3 emit skipped (aws=${{ steps.aws.outcome }}). Either no emit role is wired -- expected outside this org, the artifact is the deliverable -- or the configured role could not be assumed. If you expect this repo to emit, that is a bug: check the secret name matches a role that exists."
+          echo "::notice::OHDF converted, labelled and validated; no emit role is configured, so the S3 emit was skipped and the artifact is the deliverable. Expected outside this org."

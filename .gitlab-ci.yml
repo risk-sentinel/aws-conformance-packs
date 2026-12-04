@@ -37,7 +37,7 @@ stages:
 
 pack-lint:
   stage: test
-  image: risksentinel/sparc-ci-runner:v0.6.2
+  image: risksentinel/sparc-ci-runner:v0.12.0@sha256:696b62cd851554b91d4ffd592f14add83f4346a2d053574cbc0a8ec955f33935
   script:
     - python3 tools/lint_packs.py
     - python3 -m pytest tests/ -q
