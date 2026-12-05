@@ -25,6 +25,10 @@ name: SonarQube HDF emit
 # set -- the boundary labels the evidence, so it has no safe default and the job
 # stops immediately without it.
 #
+# The evidence bucket is a SECRET (COMPLIANCE_S3_BUCKET), not a variable: a
+# secret is masked in every log line, the "upload:" lines included, and a public
+# repository's run log is world-readable. It is given only to the emit step.
+#
 # DOCKERHUB_USERNAME / DOCKERHUB_TOKEN are optional: the image is public, and
 # with them unset the pull is anonymous.
 #
@@ -55,7 +59,6 @@ env:
   SONAR_HOST_URL: 'https://sonarcloud.io'
   REPO_SLUG: 'aws-conformance-packs'
   BOUNDARY: ${{ vars.EVIDENCE_BOUNDARY }}
-  BUCKET: ${{ vars.EVIDENCE_BUCKET }}
 
 jobs:
   emit:
@@ -75,6 +78,8 @@ jobs:
       # `env:`. A boolean rather than the ARN, so it is not exported into every
       # step's environment.
       HAS_EMIT_ROLE: ${{ secrets.AWS_CONFORMANCE_PACKS_EMIT_ARN != '' }}
+      # The same for the bucket: a boolean here, the name only in the emit step.
+      HAS_BUCKET: ${{ secrets.COMPLIANCE_S3_BUCKET != '' }}
     steps:
       # Fail fast on unset configuration. An empty boundary would label the
       # evidence with nothing and file it at the wrong key in the evidence store,
@@ -90,8 +95,8 @@ jobs:
             echo "::error::EVIDENCE_BOUNDARY is not set. Set it as a repository or organization variable (Settings -> Secrets and variables -> Actions -> Variables). It labels the evidence and determines where it lands in the evidence store, so there is no safe default."
             missing=1
           fi
-          if [ "${HAS_EMIT_ROLE}" = "true" ] && [ -z "${BUCKET:-}" ]; then
-            echo "::error::EVIDENCE_BUCKET is not set but an emit role is configured. Set the variable, or remove the emit role to run in artifact-only mode."
+          if [[ "${HAS_EMIT_ROLE}" == "true" && "${HAS_BUCKET}" != "true" ]]; then
+            echo "::error::The COMPLIANCE_S3_BUCKET secret is not set but an emit role is configured. Set the secret, or remove the emit role to run in artifact-only mode."
             missing=1
           fi
           # Named here rather than left to the credential step, whose error
@@ -132,15 +137,55 @@ jobs:
           fi
           echo "Verified SonarCloud project: ${SONAR_PROJECT_KEY}"
 
-      - name: Convert SonarQube results -> OHDF
+      # Fetch the analysis, and record WHICH commit it covers. `hdf fetch` reads
+      # whatever SonarCloud has latest, and SonarCloud analyses a push a minute or
+      # so after it lands, and not every push: labelling github.sha would attribute
+      # an earlier commit's findings to this one. So on a push, wait (bounded) for
+      # the analysis of the pushed commit; either way, the `commit` label is the
+      # revision SonarCloud actually analysed, read from its own API. A newer
+      # analysis landing mid-fetch fails the run rather than mislabel it.
+      - name: Fetch the SonarCloud analysis -> OHDF
+        id: analysis
         env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONARQUBE_TOKEN: ${{ secrets.SONAR_TOKEN }}   # hdf-cli reads this name
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # Token presence and project existence were both checked above.
+          wait_s="${SONAR_WAIT_SECONDS:-600}"
+          poll_s="${SONAR_POLL_SECONDS:-20}"
+          analysed() {   # the revision of the main branch's latest analysis
+            curl -sSf --proto '=https' --proto-redir '=https' --tlsv1.2 -u "${SONAR_TOKEN}:" \
+              "${SONAR_HOST_URL}/api/project_analyses/search?project=${SONAR_PROJECT_KEY}&ps=1" \
+              | jq -r '.analyses[0].revision // empty'
+          }
+          rev="$(analysed)"
+          if [[ "$EVENT" == "push" ]]; then
+            waited=0
+            while [[ "$rev" != "$SHA" && "$waited" -lt "$wait_s" ]]; do
+              sleep "$poll_s"
+              waited=$((waited + poll_s))
+              rev="$(analysed)"
+            done
+            if [[ "$rev" != "$SHA" ]]; then
+              echo "::warning::SonarCloud has no analysis of ${SHA} after ${wait_s}s; the evidence is labelled with the commit it did analyse, ${rev:-none}."
+            fi
+          fi
+          if [[ -z "$rev" ]]; then
+            echo "::error::SonarCloud reports no analysis for ${SONAR_PROJECT_KEY}, so there is nothing to fetch."
+            exit 1
+          fi
+          echo "Fetching the analysis of ${rev}."
           args=(fetch sonarqube "$HDF_FILE" --url "$SONAR_HOST_URL" --project-key "$SONAR_PROJECT_KEY" --format hdf)
           [[ -n "${SONAR_ORGANIZATION:-}" ]] && args+=(--organization "$SONAR_ORGANIZATION")
           hdf "${args[@]}"
+          after="$(analysed)"
+          if [[ "$after" != "$rev" ]]; then
+            echo "::error::SonarCloud published the analysis of ${after} while this run fetched ${rev}; the findings could be either commit's. Re-run to fetch one cleanly."
+            exit 1
+          fi
+          echo "revision=${rev}" >> "$GITHUB_OUTPUT"
 
       # Stamp scan provenance so each finding traces to the exact repo + commit,
       # and cross-repo aggregation groups on the same keys. LOCKED vocabulary --
@@ -151,7 +196,7 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           REPO_ID: ${{ github.repository_id }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ steps.analysis.outputs.revision }}   # what SonarCloud analysed
           REF: ${{ github.ref }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -213,6 +258,8 @@ jobs:
 
       - name: Emit OHDF to the evidence bucket
         if: env.HAS_EMIT_ROLE == 'true'
+        env:
+          BUCKET: ${{ secrets.COMPLIANCE_S3_BUCKET }}
         run: |
           set -euo pipefail
           DATE="$(date -u +%Y-%m-%d)"
@@ -222,7 +269,8 @@ jobs:
               "s3://${BUCKET}/${BOUNDARY}/${slot}/${REPO_SLUG}/sonarqube/sonarqube-hdf.json" \
               --no-progress --sse aws:kms
           done
-          echo "Emitted to s3://${BUCKET}/${BOUNDARY}/{${DATE},latest}/${REPO_SLUG}/sonarqube/sonarqube-hdf.json"
+          # The bucket stays out of this line: a public repository's log is world-readable.
+          echo "Emitted to ${BOUNDARY}/{${DATE},latest}/${REPO_SLUG}/sonarqube/sonarqube-hdf.json"
 
       - name: Note when the S3 emit was skipped
         if: env.HAS_EMIT_ROLE != 'true'
