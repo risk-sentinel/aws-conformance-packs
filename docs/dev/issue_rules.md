@@ -263,3 +263,26 @@ can be consumed by sparc-iac's `hdf_to_oscal.py` converter.
 | **sparc-iac** | Consumes HDF artifacts from sparc-validate | sparc-validate -> sparc-iac |
 | **sparc-iac** | Provides AWS Config evaluations for #2 | sparc-iac -> sparc-validate |
 | **sparc** | Provides API endpoints for #3 (API testing tool) | sparc -> sparc-validate |
+
+## Work on the board
+
+Work is tracked on this repository's beads board: each GitHub issue is imported as a card, the plan goes on the card, and the pull request still closes the issue. Changes that must reach every profile repository are filed once in sparc-validate, which manages the profile fleet.
+
+## Triage
+
+Every card gets a category, a priority and a matching label. The order is the same on every Risk
+Sentinel board, so work that crosses repositories lines up the same way everywhere.
+
+| Order | Category | Priority | Label |
+| --- | --- | --- | --- |
+| 1 | Security hygiene | P0 | `triage:1-security` |
+| 2 | Bug fixes | P1 | `triage:2-bug` |
+| 3 | Dependencies blocking other Risk Sentinel work | P2 | `triage:3-blocking` |
+| 4a | Features that promote automation and machine-readable enablement | P3 | `triage:4a-automation` |
+| 4b | All other features | P3 | `triage:4b-feature` |
+| 5 | Tech debt and refactoring | P4 | `triage:5-debt` |
+| 6 | Everything else | P4 | `triage:6-other` |
+
+beads has five priority levels, so 4a and 4b share P3, and 5 and 6 share P4. The label keeps
+the order within a level: 4a before 4b, and 5 before 6. A card's category says what kind of work it
+is, not whether it can start; a blocked card keeps its category and carries the dependency.

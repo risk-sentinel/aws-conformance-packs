@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "aws_conformance_packs",
+  "project_id": "7a4da2df-5491-4a69-a813-26d45cd879e7"
+}
