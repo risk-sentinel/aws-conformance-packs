@@ -57,8 +57,7 @@ build-iPhoneSimulator/
 
 ## Claude
 .claude/*
-CLAUDE.md
-
+!.claude/settings.json
 ## Python
 __pycache__/
 *.py[cod]
@@ -80,3 +79,16 @@ overlays/*.yaml
 
 ## Generated conformance packs and reports
 out/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Machine-local agent notes. CLAUDE.md itself is tracked.
+CLAUDE.local.md
+
+# macOS Finder metadata
+.DS_Store
