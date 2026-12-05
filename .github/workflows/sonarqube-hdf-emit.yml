@@ -10,9 +10,14 @@ name: SonarQube HDF emit
 # them in an evidence bucket so they join the same stream as InSpec, SCA and
 # secret-scanning results.
 #
-# The job runs in the sparc-ci-runner image, which carries the hdf CLI and the
-# SAF CLI. Nothing is downloaded at run time, and the tool versions move when the
-# image pin moves.
+# The job runs in the sparc-ci-runner image, which carries the hdf CLI. Nothing
+# is downloaded at run time, and the tool version moves when the image pin moves.
+#
+# Metadata goes in labels (who ran the scan, where the results came from) and
+# external IDs (keys into other systems, such as the repository's number), both
+# written with `hdf label set` and read back before anything is emitted. Never in
+# v3 `extensions`. A repository that declares its system in a system.yml adds the
+# boundary's selector labels and IDs on top, through that file's helper.
 #
 # ---- Adopting this in your own organization ---------------------------------
 #
@@ -33,11 +38,6 @@ on:
   schedule:
     - cron: '0 13 * * 1'    # weekly, so evidence does not go stale between merges
   workflow_dispatch:
-    inputs:
-      use_saf:
-        description: 'Override: use the SAF CLI bridge instead of hdf-cli for this run.'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -106,7 +106,6 @@ jobs:
         run: |
           set -euo pipefail
           hdf version
-          saf --version
 
       - name: Verify the SonarQube project key
         env:
@@ -133,59 +132,55 @@ jobs:
           fi
           echo "Verified SonarCloud project: ${SONAR_PROJECT_KEY}"
 
-      - name: Select producer
-        id: prod
-        env:
-          USE_SAF: ${{ inputs.use_saf || vars.SONARQUBE_HDF_USE_SAF == 'true' }}
-        run: |
-          set -euo pipefail
-          if [ "$USE_SAF" = "true" ]; then
-            echo "tool=saf" >> "$GITHUB_OUTPUT"
-            echo "Producer: SAF CLI bridge (saf convert sonarqube2hdf)."
-          else
-            echo "tool=hdf-cli" >> "$GITHUB_OUTPUT"
-            echo "Producer: Go hdf-cli (hdf fetch sonarqube)."
-          fi
-
       - name: Convert SonarQube results -> OHDF
         env:
           SONARQUBE_TOKEN: ${{ secrets.SONAR_TOKEN }}   # hdf-cli reads this name
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}       # saf reads --auth
-          TOOL: ${{ steps.prod.outputs.tool }}
         run: |
           set -euo pipefail
           # Token presence and project existence were both checked above.
-          if [ "$TOOL" = "hdf-cli" ]; then
-            args=(fetch sonarqube "$HDF_FILE" --url "$SONAR_HOST_URL" --project-key "$SONAR_PROJECT_KEY" --format hdf)
-            [ -n "${SONAR_ORGANIZATION:-}" ] && args+=(--organization "$SONAR_ORGANIZATION")
-            hdf "${args[@]}"
-          else
-            # saf's sonarqube2hdf takes no --organization; the token scopes the org.
-            saf convert sonarqube2hdf \
-              -n "$SONAR_PROJECT_KEY" -u "$SONAR_HOST_URL" --auth "$SONAR_TOKEN" -o "$HDF_FILE"
-          fi
+          args=(fetch sonarqube "$HDF_FILE" --url "$SONAR_HOST_URL" --project-key "$SONAR_PROJECT_KEY" --format hdf)
+          [[ -n "${SONAR_ORGANIZATION:-}" ]] && args+=(--organization "$SONAR_ORGANIZATION")
+          hdf "${args[@]}"
 
       # Stamp scan provenance so each finding traces to the exact repo + commit,
       # and cross-repo aggregation groups on the same keys. LOCKED vocabulary --
-      # keep these key names identical across repos and scanners.
+      # keep these key names identical across repos and scanners. The repository
+      # NUMBER is an external ID, not a label: it is a key into GitHub that
+      # survives a rename, where the name does not.
       - name: Label HDF target (scan provenance)
         env:
           REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
           COMMIT: ${{ github.sha }}
           REF: ${{ github.ref }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          hdf label set "$HDF_FILE" \
-            repo="$REPO" \
-            commit="$COMMIT" \
-            ref="$REF" \
-            scanner=sonarqube \
-            run_id="$RUN_ID" \
-            sonar_project_key="$SONAR_PROJECT_KEY" \
-            -o "$HDF_FILE.labeled"
+          LABELS=(repo="$REPO" commit="$COMMIT" ref="$REF" scanner=sonarqube
+            run_id="$RUN_ID" sonar_project_key="$SONAR_PROJECT_KEY")
+          EXT_IDS=(github="$REPO_ID")
+          ext_flags=()
+          for e in "${EXT_IDS[@]}"; do ext_flags+=(--external-id "$e"); done
+          hdf label set "$HDF_FILE" "${LABELS[@]}" "${ext_flags[@]}" -o "$HDF_FILE.labeled"
           mv "$HDF_FILE.labeled" "$HDF_FILE"
           hdf label show "$HDF_FILE"
+
+          # `hdf label set` reports success even when it labels nothing
+          # (mitre/hdf-libs#671), so its exit status proves nothing. Read the
+          # document back ONCE and require every key, with the value that was
+          # set, on every target. Exact keys: a substring match would let
+          # `repo_name` stand in for `repo`.
+          shown="$(hdf label show --json "$HDF_FILE")"
+          check() {  # field key=value
+            local field="$1" pair="$2"
+            local key="${pair%%=*}" value="${pair#*=}"
+            jq -e --arg f "$field" --arg k "$key" --arg v "$value" \
+              'length > 0 and all(.[]; (.[$f][$k] // "") == $v)' \
+              <<<"${shown}" >/dev/null \
+              || { echo "::error::${field} ${key} is absent or wrong in the emitted HDF"; exit 1; }
+          }
+          for kv in "${LABELS[@]}"; do check labels "$kv"; done
+          for kv in "${EXT_IDS[@]}"; do check externalIds "$kv"; done
 
       - name: Validate OHDF output
         run: |
