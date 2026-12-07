@@ -8,11 +8,11 @@ upstream that is still moving.
 | --- | --- |
 | Source | https://github.com/FedRAMP/rules |
 | File | `fedramp-consolidated-rules.json` |
-| Upstream commit | `58efbf3d898496dd4a3a419eba78e458bbad5cb6` |
-| Datafile version | `2026.07.14.01` |
-| Upstream last_updated | 2026-07-14 |
-| Retrieved | 2026-09-07 |
-| SHA-256 | `135707003f0aaa5ceb10d7d32c2681e5b1585a4eaf4403d0d135837787e5ae8e` |
+| Upstream commit | `43e916b3ad2c2a82b1bc682df894ec10de25f195` |
+| Datafile version | `33` |
+| Upstream last_updated | 2026-12-03 |
+| Retrieved | 2026-12-07 |
+| SHA-256 | `f3f4efc9a25ce2610e6a5469c43b7ee77afb8029601272f01a688b89f83e8de4` |
 
 ## Why a snapshot rather than a fetch
 

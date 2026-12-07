@@ -91,25 +91,27 @@ jobs:
         # An ADDED rule upstream may mean a `not_in_aws_pack` declaration is now
         # stale and the rule can be verified properly. Drift in that direction is
         # a good outcome that nothing else would notice.
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: |
           set -uo pipefail
           docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 \
             "${CI_RUNNER_IMAGE}" tools/sync_aws_pack.py --check
 
       - name: FedRAMP snapshot freshness
+        if: ${{ !cancelled() }}
         # Does NOT gate a PR on upstream moving -- that would block unrelated work
         # whenever FedRAMP publishes. It reports, and the scheduled run is what
         # makes it visible. A network failure is reported as "not checked", never
         # as a pass: training people to ignore this job is how a real drift then
         # gets ignored too.
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: |
           set -uo pipefail
           docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 \
             "${CI_RUNNER_IMAGE}" tools/sync_fedramp.py --check
 
       - name: Generator tests
+        if: ${{ !cancelled() }}
         run: |
           set -uo pipefail
           # Weighted toward refusals. A conformance pack does not crash when it is

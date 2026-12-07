@@ -1,89 +1,101 @@
 #!/usr/bin/env python3
-"""Check the vendored AWS conformance pack against upstream.
+"""Check the vendored AWS managed-rule index against upstream, or refresh it.
 
-    python3 tools/sync_aws_pack.py --check
-    python3 tools/sync_aws_pack.py --update
+    python3 tools/sync_aws_pack.py --check     # 0 current, 1 stale, 2 not checked
+    python3 tools/sync_aws_pack.py --update    # rebuild the index from upstream
 
-AWS adds managed rules and revises this pack. A rule we declared
-`not_in_aws_pack` may later appear in it -- at which point the declaration is
-stale and the rule can actually be verified. Drift in this direction is a
-GOOD outcome that nothing would otherwise notice.
+The check rebuilds the index in memory from every upstream pack and compares it
+rule by rule, so a rule changed inside an existing pack is drift even when the
+pack count is unchanged.
+
+An ADDED rule may mean a `not_in_aws_pack` declaration is now stale and the rule
+can be verified properly. That direction of drift is worth acting on too.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
-import urllib.request
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
-INDEX = ROOT / "vendor/aws/aws-managed-rule-index.json"
-API = ("https://api.github.com/repos/awslabs/aws-config-rules/contents/"
-       "aws-config-conformance-packs")
+sys.path.insert(0, str(ROOT))
+from tools import build_aws_index  # noqa: E402
+
+INDEX = build_aws_index.OUT
+
+CURRENT, STALE, NOT_CHECKED = 0, 1, 2
 
 
-def _indexed() -> dict[str, str]:
-    d = json.loads(INDEX.read_text())
-    return {k: v["identifier"] for k, v in d["rules"].items()}
+def diff(local: dict, remote: dict) -> dict[str, list[str]]:
+    """Per-rule differences between two `rules` maps; empty lists mean identical."""
+    both = set(local) & set(remote)
+    return {
+        "added": sorted(set(remote) - set(local)),
+        "removed": sorted(set(local) - set(remote)),
+        "identifier changed": sorted(
+            k for k in both if local[k].get("identifier") != remote[k].get("identifier")),
+        "parameters changed": sorted(
+            k for k in both if local[k].get("parameters") != remote[k].get("parameters")),
+        "packs or identifier conflicts changed": sorted(
+            k for k in both
+            if (local[k].get("packs"), local[k].get("conflicting_identifiers"))
+            != (remote[k].get("packs"), remote[k].get("conflicting_identifiers"))),
+    }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true")
     g.add_argument("--update", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if not INDEX.exists():
         print(f"::error::{INDEX} is missing", file=sys.stderr)
-        return 1
-    lr = _indexed()
+        return STALE
+    local_doc = json.loads(INDEX.read_text())
+    local, meta = local_doc["rules"], local_doc["_meta"]
 
-    # Compare the PACK LIST rather than re-downloading 123 files on every CI run.
-    # A pack added or removed upstream is the signal that the index is stale;
-    # rebuilding is what actually reads them.
     try:
-        listing = json.loads(urllib.request.urlopen(API, timeout=90).read())  # noqa: S310
-    except Exception as exc:                       # noqa: BLE001
-        # Never reported as a pass. Training people to ignore this job is how a
-        # real drift then gets ignored too.
-        print(f"::warning::could not reach upstream ({exc}). Index NOT checked -- "
+        remote_doc = build_aws_index.build()
+    except (Exception, SystemExit) as exc:          # noqa: BLE001 - builder exits on a partial read
+        print(f"::error::could not read upstream ({exc}). Index NOT checked; "
               f"this is not a pass.")
-        return 0 if args.check else 1
+        return NOT_CHECKED
+    remote, rmeta = remote_doc["rules"], remote_doc["_meta"]
+    if not remote:
+        print("::error::upstream produced an empty index. Index NOT checked; "
+              "this is not a pass.")
+        return NOT_CHECKED
 
-    upstream_packs = {x["name"] for x in listing if x["name"].endswith((".yaml", ".yml"))}
-    meta = json.loads(INDEX.read_text())["_meta"]
-    if len(upstream_packs) == meta["packs_read"]:
-        print(f"up to date: {len(lr)} rules from {meta['packs_read']} packs")
-        return 0
-    rr = {}
-    print(f"pack count changed: indexed {meta['packs_read']} -> upstream {len(upstream_packs)}")
-    added, removed = sorted(set(rr) - set(lr)), sorted(set(lr) - set(rr))
-    changed = sorted(k for k in set(lr) & set(rr) if lr[k] != rr[k])
+    changes = diff(local, remote)
+    if not any(changes.values()) and meta["packs_read"] == rmeta["packs_read"]:
+        print(f"up to date: {len(local)} rules from {meta['packs_read']} packs")
+        return CURRENT
+
     print("UPSTREAM HAS MOVED")
-    print(f"  vendored {len(lr)} rules -> upstream {len(rr)}")
-    for label, items in (("added", added), ("removed", removed),
-                         ("identifier changed", changed)):
+    print(f"  vendored : {len(local)} rules from {meta['packs_read']} packs "
+          f"({meta['derived_on']})")
+    print(f"  upstream : {len(remote)} rules from {rmeta['packs_read']} packs")
+    for label, items in changes.items():
         if items:
             print(f"  {label} ({len(items)}): {', '.join(items[:12])}"
                   + (" ..." if len(items) > 12 else ""))
 
     if args.check:
-        print("::error::The vendored AWS pack is stale. Run "
-              "`python3 tools/sync_aws_pack.py --update`. Note that ADDED rules may "
-              "mean an existing `not_in_aws_pack` declaration is now stale and the "
-              "rule can be verified properly.")
-        return 1
+        print("::error::The vendored AWS index is stale. Run "
+              "`python3 tools/sync_aws_pack.py --update`, then review the diff. ADDED "
+              "rules may mean an existing `not_in_aws_pack` declaration is now stale.")
+        return STALE
 
-    PACK.write_bytes(remote_raw)
-    print("\nupdated. Re-run the generator: a rule declared not_in_aws_pack that now "
-          "appears upstream should have that declaration removed.")
-    return 0
+    INDEX.write_text(json.dumps(remote_doc, indent=1) + "\n")
+    print(f"\nupdated {INDEX}. Update vendor/aws/PROVENANCE.md, then "
+          "re-run the generator: a rule declared not_in_aws_pack that now appears "
+          "upstream should have that declaration removed.")
+    return CURRENT
 
 
 if __name__ == "__main__":

@@ -6,12 +6,12 @@ A verification source, not a template to deploy.
 | --- | --- |
 | Upstream | https://github.com/awslabs/aws-config-rules |
 | Path | `aws-config-conformance-packs/` |
-| Upstream commit | `ee31337c020176eea9eb501cc54c05354a54d066` |
-| Packs read | **123** |
-| Rules indexed | **503** |
+| Upstream commit | `3c4879c18c68ba59f0eb74c588a5c62325675ee4` |
+| Packs read | **124** |
+| Rules indexed | **513** |
 | Derived by | `tools/build_aws_index.py` |
-| Derived on | 2026-09-08 |
-| SHA-256 | `d4a201c400193ac120c2448558d5dab1fb9c75afd2528f2c1171c235cf0b5014` |
+| Derived on | 2026-12-07 |
+| SHA-256 | `454e7456c52233d0c1a23e8a9e7c160963bfc51c205c42988517156c6a0d9157` |
 
 ## Why an index of ALL packs, not one pack
 
