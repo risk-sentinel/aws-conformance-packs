@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the vendored FedRAMP snapshot against upstream, or refresh it.
 
-    python3 tools/sync_fedramp.py --check     # exit 1 if upstream has moved
+    python3 tools/sync_fedramp.py --check     # 0 current, 1 stale, 2 not checked
     python3 tools/sync_fedramp.py --update    # replace the snapshot + provenance
 
 `--check` is what runs on a schedule in CI. The point is that FedRAMP 20x drift
@@ -46,13 +46,13 @@ def _fetch(url: str) -> bytes:
         return r.read()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true")
     g.add_argument("--update", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if not SNAPSHOT.exists():
         print(f"::error::{SNAPSHOT} is missing", file=sys.stderr)
@@ -64,11 +64,11 @@ def main() -> int:
     try:
         remote_raw = _fetch(RAW_URL)
     except Exception as exc:                      # noqa: BLE001
-        # A network failure is NOT drift. Reporting it as drift would train people
-        # to ignore this job, which is how a real drift then gets ignored too.
-        print(f"::warning::could not reach upstream ({exc}). "
+        # Not drift, and not a pass either: its own exit code, so CI can tell
+        # "not checked" apart from both.
+        print(f"::error::could not reach upstream ({exc}). "
               f"Snapshot NOT checked -- this is not a pass.")
-        return 0 if args.check else 1
+        return 2
 
     if hashlib.sha256(remote_raw).hexdigest() == hashlib.sha256(local_raw).hexdigest():
         print(f"up to date: version {local['info']['version']} "
