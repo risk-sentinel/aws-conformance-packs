@@ -91,7 +91,7 @@ jobs:
         # An ADDED rule upstream may mean a `not_in_aws_pack` declaration is now
         # stale and the rule can be verified properly. Drift in that direction is
         # a good outcome that nothing else would notice.
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: |
           set -uo pipefail
           docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 \
@@ -103,7 +103,7 @@ jobs:
         # makes it visible. A network failure is reported as "not checked", never
         # as a pass: training people to ignore this job is how a real drift then
         # gets ignored too.
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: |
           set -uo pipefail
           docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 \
