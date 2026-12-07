@@ -3,9 +3,9 @@
   "source": "https://github.com/awslabs/aws-config-rules",
   "path": "aws-config-conformance-packs/",
   "derived_by": "tools/build_aws_index.py",
-  "derived_on": "2026-09-08",
-  "packs_read": 123,
-  "rules": 503,
+  "derived_on": "2026-12-07",
+  "packs_read": 124,
+  "rules": 513,
   "note": "Confirms an identifier and parameter NAMES exist as AWS publishes them. Says nothing about whether a rule evaluates what a crosswalk claims -- that is what live evaluation is for."
  },
  "rules": {
@@ -10833,6 +10833,90 @@
    "packs": [
     "Operational-Best-Practices-for-PCI-DSS-v4.0-including-global-resourcetypes.yaml",
     "Operational-Best-Practices-for-PCI-DSS-v4.0-including-global-resourcetypes.yml"
+   ]
+  },
+  "sire-ia-ec2-autoscaling-launchconfig-requires-imdsv2": {
+   "identifier": "AUTOSCALING_LAUNCHCONFIG_REQUIRES_IMDSV2",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-ec2-ec2-imdsv2-check": {
+   "identifier": "EC2_IMDSV2_CHECK",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-ec2-ec2-launch-template-imdsv2-check": {
+   "identifier": "EC2_LAUNCH_TEMPLATE_IMDSV2_CHECK",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-ra-vpc-sg-port-restriction-check": {
+   "identifier": "VPC_SG_PORT_RESTRICTION_CHECK",
+   "parameters": [
+    "excludeExternalSecurityGroups",
+    "ipType",
+    "protocolType",
+    "restrictPorts"
+   ],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-access-point-in-vpc-only": {
+   "identifier": "S3_ACCESS_POINT_IN_VPC_ONLY",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-access-point-public-access-blocks": {
+   "identifier": "S3_ACCESS_POINT_PUBLIC_ACCESS_BLOCKS",
+   "parameters": [
+    "excludedAccessPoints"
+   ],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-account-level-public-access-blocks-periodic": {
+   "identifier": "S3_ACCOUNT_LEVEL_PUBLIC_ACCESS_BLOCKS_PERIODIC",
+   "parameters": [
+    "BlockPublicAcls",
+    "BlockPublicPolicy",
+    "IgnorePublicAcls",
+    "RestrictPublicBuckets"
+   ],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-bucket-level-public-access-prohibited": {
+   "identifier": "S3_BUCKET_LEVEL_PUBLIC_ACCESS_PROHIBITED",
+   "parameters": [
+    "excludedPublicBuckets"
+   ],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-bucket-public-read-prohibited": {
+   "identifier": "S3_BUCKET_PUBLIC_READ_PROHIBITED",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
+   ]
+  },
+  "sire-ia-s3-s3-bucket-public-write-prohibited": {
+   "identifier": "S3_BUCKET_PUBLIC_WRITE_PROHIBITED",
+   "parameters": [],
+   "packs": [
+    "Threat-Informed-Security-Best-Practices-Fundamental.yaml"
    ]
   },
   "sns-encrypted-kms": {

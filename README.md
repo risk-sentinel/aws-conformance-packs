@@ -324,7 +324,7 @@ AWS's Rev 5 pack holds exactly 130 rules, which is the hard per-pack limit to th
 
 Treating those two numbers as one is what produces a coverage claim an assessor takes apart in the first hour.
 
-AWS publishes 419 distinct managed rules in total, so roughly 267 remain unused — but those appear only in its PCI, C5, IRS-1075 and AI/ML packs, which carry no Rev 5 crosswalk. Adopting one means authoring the control mapping ourselves rather than inheriting it, which is why the number is a research backlog and not a to-do list.
+AWS publishes 421 distinct managed rules in total, so roughly 269 remain unused — but those appear only in its PCI, C5, IRS-1075 and AI/ML packs, which carry no Rev 5 crosswalk. Adopting one means authoring the control mapping ourselves rather than inheriting it, which is why the number is a research backlog and not a to-do list.
 
 **Strongest claim is the high-water mark for the family, not its average.** One `partial` rule in a family of thirty `supporting` ones puts `partial` in that cell. Per-control detail is in each pack's generated `coverage.md`.
 
